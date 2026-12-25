@@ -1,0 +1,86 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Value at Risk calculator</title>
+<meta name="claude:search" content="A parametric Value at Risk (VaR) calculator. Enter portfolio value, confidence level, time horizon, volatility and mean return to see the loss limit, with a bell curve showing the risky tail. Navy finance tool.">
+<link href="https://fonts.googleapis.com/css2?family=Fraunces:opsz,wght@9..144,600&family=Figtree:wght@400;600&display=swap" rel="stylesheet">
+<style>
+:root{--bg:#eef2f8;--panel:#fff;--ink:#0c1d3f;--mute:#55678a;--line:#c9d4e8;--navy:#14306b;--risk:#c4374a;color-scheme:light;box-sizing:border-box;padding-top:env(safe-area-inset-top,0px);padding-bottom:env(safe-area-inset-bottom,0px)}
+@media(prefers-color-scheme:dark){:root:not([data-theme=light]){--bg:#081430;--panel:#0f2148;--ink:#eaf0fc;--mute:#9db0d6;--line:#274078;--navy:#7ea2ee;--risk:#ff7686;color-scheme:dark}}
+:root[data-theme=dark]{--bg:#081430;--panel:#0f2148;--ink:#eaf0fc;--mute:#9db0d6;--line:#274078;--navy:#7ea2ee;--risk:#ff7686;color-scheme:dark}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.5 Figtree,system-ui,sans-serif}
+main{max-width:960px;margin:auto;padding:2.5rem 1.25rem;display:grid;gap:1.5rem;grid-template-columns:repeat(auto-fit,minmax(min(100%,300px),1fr));align-items:start}
+header{grid-column:1/-1}
+h1{font:600 clamp(2rem,6vw,3.2rem)/1.1 Fraunces,Georgia,serif;margin:0 0 .4rem}
+p{margin:0;color:var(--mute)}
+section{background:var(--panel);border:1px solid var(--line);border-radius:14px;padding:1.5rem}
+label,legend{display:block;font-weight:600;margin-bottom:.3rem;padding:0}
+.f{margin-bottom:1.1rem}
+input[type=number]{width:100%;font:inherit;color:inherit;background:transparent;border:1px solid var(--line);border-radius:8px;padding:.6rem .75rem}
+fieldset{border:0;padding:0;margin:0 0 1.1rem;display:flex;gap:.5rem}
+fieldset label{flex:1;margin:0}
+fieldset input{position:absolute;opacity:0}
+fieldset span{display:block;text-align:center;border:1px solid var(--line);border-radius:8px;padding:.5rem;cursor:pointer}
+fieldset input:checked+span{background:var(--navy);border-color:var(--navy);color:var(--panel)}
+input:focus-visible,fieldset input:focus-visible+span{outline:3px solid var(--navy);outline-offset:2px}
+output{display:block;font:600 clamp(2.2rem,7vw,3.2rem)/1.2 Fraunces,Georgia,serif;color:var(--risk);overflow-wrap:anywhere}
+svg{width:100%;height:auto;margin-top:1.25rem}
+</style>
+</head>
+<body>
+<main>
+<header>
+<h1>Value at Risk calculator</h1>
+<p>See how much your portfolio could lose before a rare bad stretch begins.</p>
+</header>
+<section>
+<div class="f"><label for="v">Portfolio value (₹)</label><input id="v" type="number" value="1000000" min="1"></div>
+<fieldset><legend>Confidence level</legend>
+<label><input type="radio" name="c" value="0.90"><span>90%</span></label>
+<label><input type="radio" name="c" value="0.95" checked><span>95%</span></label>
+<label><input type="radio" name="c" value="0.99"><span>99%</span></label>
+</fieldset>
+<div class="f"><label for="t">Time horizon (days, 1 to 365)</label><input id="t" type="number" value="1" min="1" max="365"></div>
+<div class="f"><label for="s">Daily volatility (%)</label><input id="s" type="number" value="2" min="0" step="0.1"></div>
+<div class="f"><label for="m">Daily mean return (%)</label><input id="m" type="number" value="0" step="0.01"></div>
+</section>
+<section aria-live="polite">
+<p>Value at Risk</p>
+<output id="amt"></output>
+<p id="msg"></p>
+<svg viewBox="0 0 320 150" role="img" aria-label="Bell curve with the risky tail shaded">
+<path id="tail" fill="var(--risk)"/>
+<path id="curve" fill="none" stroke="var(--navy)" stroke-width="2.5"/>
+<path d="M0 135H320" stroke="var(--line)"/>
+</svg>
+<p>The shaded tail holds the outcomes worse than your VaR.</p>
+</section>
+</main>
+<script>
+const $=id=>document.getElementById(id), Z={'0.90':1.282,'0.95':1.645,'0.99':2.326};
+const X=x=>(x+4)*40, Y=x=>135-120*Math.exp(-x*x/2);
+function path(a,b){let d='';for(let i=0;i<=80;i++){const x=a+(b-a)*i/80;d+=(i?'L':'M')+X(x).toFixed(1)+' '+Y(x).toFixed(1)}return d}
+const rs=n=>'₹'+n.toLocaleString('en-IN',{minimumFractionDigits:2,maximumFractionDigits:2});
+function update(){
+  const c=document.querySelector('[name=c]:checked').value, z=Z[c];
+  $('curve').setAttribute('d',path(-4,4));
+  $('tail').setAttribute('d',path(-4,-z)+`L${X(-z)} 135L0 135Z`);
+  const [v,t,s,m]=['v','t','s','m'].map(i=>$(i).value===''?NaN:Number($(i).value));
+  let err='';
+  if(!(v>0))err='Enter a portfolio value above 0.';
+  else if(!(Number.isInteger(t)&&t>=1&&t<=365))err='Enter whole days from 1 to 365.';
+  else if(!(s>=0))err='Enter a volatility of 0 or more.';
+  else if(!Number.isFinite(m))err='Enter a mean return (0 is fine).';
+  if(err){$('amt').textContent='–';$('msg').textContent=err;return}
+  const f=z*s/100*Math.sqrt(t)-m/100*t, a=v*f, chance=Math.round((1-c)*100);
+  if(a<0){$('amt').textContent=rs(0);$('msg').textContent=`Even the ${chance}% cutoff is still a gain of ${rs(-a)}.`;return}
+  $('amt').textContent=rs(a);
+  $('msg').textContent=`${(f*100).toFixed(2)}% of the portfolio. There is a ${chance}% chance of losing more than this over ${t} ${t===1?'day':'days'}.`;
+}
+document.addEventListener('input',update);update();
+</script>
+</body>
+</html>
