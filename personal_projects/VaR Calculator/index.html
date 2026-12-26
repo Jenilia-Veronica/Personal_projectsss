@@ -27,6 +27,8 @@ fieldset span{display:block;text-align:center;border:1px solid var(--line);borde
 fieldset input:checked+span{background:var(--navy);border-color:var(--navy);color:var(--panel)}
 input:focus-visible,fieldset input:focus-visible+span{outline:3px solid var(--navy);outline-offset:2px}
 output{display:block;font:600 clamp(2.2rem,7vw,3.2rem)/1.2 Fraunces,Georgia,serif;color:var(--risk);overflow-wrap:anywhere}
+input[readonly]{opacity:.6;border-style:dashed;cursor:not-allowed}
+button{font:inherit;color:inherit;background:transparent;border:1px solid var(--line);border-radius:8px;padding:.4rem .75rem;margin-top:.5rem;cursor:pointer}
 svg{width:100%;height:auto;margin-top:1.25rem}
 </style>
 </head>
@@ -37,6 +39,7 @@ svg{width:100%;height:auto;margin-top:1.25rem}
 <p>See how much your portfolio could lose before a rare bad stretch begins.</p>
 </header>
 <section>
+<div class="f"><label for="csv">Price history (CSV, optional)</label><input id="csv" type="file" accept=".csv"><p id="info" role="status">Needs a Close price column. It fills in volatility and mean return.</p><button id="clear" type="button" hidden>Clear file and edit values</button></div>
 <div class="f"><label for="v">Portfolio value (₹)</label><input id="v" type="number" value="1000000" min="1"></div>
 <fieldset><legend>Confidence level</legend>
 <label><input type="radio" name="c" value="0.90"><span>90%</span></label>
@@ -44,8 +47,8 @@ svg{width:100%;height:auto;margin-top:1.25rem}
 <label><input type="radio" name="c" value="0.99"><span>99%</span></label>
 </fieldset>
 <div class="f"><label for="t">Time horizon (days, 1 to 365)</label><input id="t" type="number" value="1" min="1" max="365"></div>
-<div class="f"><label for="s">Daily volatility (%)</label><input id="s" type="number" value="2" min="0" step="0.1"></div>
-<div class="f"><label for="m">Daily mean return (%)</label><input id="m" type="number" value="0" step="0.01"></div>
+<div class="f"><label for="s">Daily volatility (%)</label><input id="s" type="number" value="2" min="0" step="any"></div>
+<div class="f"><label for="m">Daily mean return (%)</label><input id="m" type="number" value="0" step="any"></div>
 </section>
 <section aria-live="polite">
 <p>Value at Risk</p>
@@ -80,6 +83,36 @@ function update(){
   $('amt').textContent=rs(a);
   $('msg').textContent=`${(f*100).toFixed(2)}% of the portfolio. There is a ${chance}% chance of losing more than this over ${t} ${t===1?'day':'days'}.`;
 }
+function readPrices(text){
+  const rows=text.trim().split(/\r?\n/).map(line=>line.split(/,(?=(?:[^"]*"[^"]*")*[^"]*$)/).map(x=>x.replace(/"/g,'').trim()));
+  const head=rows.shift().map(h=>h.toLowerCase());
+  let col=head.indexOf('close');if(col<0)col=head.findIndex(h=>h.includes('close'));
+  if(col<0)throw new Error('No Close column found.');
+  const d=head.findIndex(h=>h.includes('date'));
+  const data=rows.filter(r=>r.length>1).map(r=>({date:d<0?NaN:Date.parse(r[d]),p:Number((r[col]||'').replace(/,/g,''))}));
+  if(data.some(x=>!(x.p>0)))throw new Error('Every Close price must be a number above 0.');
+  if(data.length<3)throw new Error('At least 3 prices are needed.');
+  if(data[0].date>data[data.length-1].date)data.reverse();
+  return data.map(x=>x.p);
+}
+$('csv').addEventListener('change',async e=>{
+  const file=e.target.files[0];if(!file)return;
+  try{
+    const p=readPrices(await file.text());
+    const r=p.slice(1).map((x,i)=>x/p[i]-1);
+    const mean=r.reduce((a,b)=>a+b,0)/r.length;
+    const sd=Math.sqrt(r.reduce((a,b)=>a+(b-mean)**2,0)/(r.length-1));
+    $('s').value=(sd*100).toFixed(4);$('m').value=(mean*100).toFixed(4);
+    $('info').textContent=`Used ${r.length} daily returns. Volatility and mean return are locked.`;
+    lock(true);
+    update();
+  }catch(err){$('info').textContent=err.message+' Values were not changed.'}
+});
+function lock(on){$('s').readOnly=$('m').readOnly=on;$('clear').hidden=!on}
+$('clear').addEventListener('click',()=>{
+  lock(false);$('csv').value='';
+  $('info').textContent='File cleared. You can edit both values.';
+});
 document.addEventListener('input',update);update();
 </script>
 </body>
