@@ -60,6 +60,33 @@ svg{width:100%;height:auto;margin-top:1.25rem}
 <path d="M0 135H320" stroke="var(--line)"/>
 </svg>
 <p>The shaded tail holds the outcomes worse than your VaR.</p>
+<button id="dlvar" type="button">Download VaR graph</button>
+</section>
+<section style="grid-column:1/-1">
+<label for="scen">Stress test</label>
+<div class="f"><select id="scen" style="width:100%;font:inherit;color:var(--ink);background:var(--panel);border:1px solid var(--line);border-radius:8px;padding:.6rem">
+<option value="-10">Market drops 10% tomorrow</option>
+<option value="-20.5">Black Monday, 19 Oct 1987 (S&amp;P 500, one day)</option>
+<option value="-13">COVID crash, 23 Mar 2020 (Nifty 50, one day)</option>
+<option value="-5.9">Election results, 4 Jun 2024 (Nifty 50, one day)</option>
+<option value="-34">COVID crash, Feb to Mar 2020 (S&amp;P 500, peak to low)</option>
+<option value="-57">Financial crisis, 2007 to 2009 (S&amp;P 500, peak to low)</option>
+<option value="">Custom</option>
+</select></div>
+<div class="f"><label for="shock">Market move (%)</label><input id="shock" type="number" value="-10" step="any"></div>
+<div class="f"><label for="beta">Portfolio beta (1 = moves like the market)</label><input id="beta" type="number" value="1" step="any"></div>
+<output id="sloss" aria-live="polite"></output>
+<p id="smsg"></p>
+</section>
+<section style="grid-column:1/-1">
+<label for="port">Correlation heatmap</label>
+<p>Choose one CSV per stock (Date and Close columns), or a single CSV with Date and one price column per stock. Slash dates are read as day/month/year.</p>
+<input id="port" type="file" accept=".csv" multiple>
+<p id="pinfo" role="status"></p>
+<div style="overflow-x:auto"><table id="heat" style="border-collapse:separate;border-spacing:4px;margin-top:1rem"></table></div>
+<button id="dlheat" type="button">Download heatmap</button>
+<div style="max-width:320px;margin:.75rem 0"><div style="height:12px;border-radius:6px;border:1px solid var(--line);background:linear-gradient(90deg,#be2038,#fff,#1847a0)"></div><div style="display:flex;justify-content:space-between"><span>-1</span><span>0</span><span>+1</span></div></div>
+<p>Blue: stocks move together. Red: they move in opposite directions. White: little linear link.</p>
 </section>
 </main>
 <script>
@@ -114,6 +141,107 @@ $('clear').addEventListener('click',()=>{
   $('info').textContent='File cleared. You can edit both values.';
 });
 document.addEventListener('input',update);update();
+</script>
+<script>
+async function readFile(file){
+  const rows=(await file.text()).trim().split(/\r?\n/).map(l=>l.split(/,(?=(?:[^"]*"[^"]*")*[^"]*$)/).map(x=>x.replace(/"/g,'').trim()));
+  const head=rows.shift(), d=head.findIndex(h=>/date/i.test(h));
+  if(d<0)throw new Error(file.name+': no Date column.');
+  const re=/^(\d{1,2})\/(\d{1,2})\/(\d{4})/;
+  const us=rows.some(r=>{const m=re.exec(r[d]||'');return m&&+m[2]>12});
+  const key=s=>{const m=re.exec(s||'');if(m)return Date.UTC(+m[3],(us?+m[1]:+m[2])-1,us?+m[2]:+m[1]);const x=new Date(s);if(isNaN(x))throw new Error(file.name+': unreadable date '+s);return Date.UTC(x.getFullYear(),x.getMonth(),x.getDate())};
+  return {head,d,rows:rows.filter(r=>r.length>1).map(r=>[key(r[d]),r])};
+}
+function column(f,i){return new Map(f.rows.map(([k,r])=>[k,Number((r[i]||'').replace(/,/g,''))]).filter(x=>x[1]>0))}
+function corr(a,b){
+  const ma=a.reduce((s,x)=>s+x,0)/a.length, mb=b.reduce((s,x)=>s+x,0)/b.length;
+  let ab=0,aa=0,bb=0;
+  a.forEach((x,i)=>{ab+=(x-ma)*(b[i]-mb);aa+=(x-ma)**2;bb+=(b[i]-mb)**2});
+  return ab/Math.sqrt(aa*bb);
+}
+document.getElementById('port').addEventListener('change',async e=>{
+  const files=[...e.target.files], table=document.getElementById('heat'), info=document.getElementById('pinfo');
+  table.textContent='';info.textContent='';
+  if(!files.length)return;
+  try{
+    const data=await Promise.all(files.map(readFile));
+    let stocks;
+    if(data.length>1){
+      stocks=data.map((f,n)=>{const i=f.head.findIndex(h=>/close/i.test(h));if(i<0)throw new Error(files[n].name+': no Close column.');return {name:files[n].name.replace(/\.csv$/i,''),p:column(f,i)}});
+    }else{
+      const f=data[0];
+      if(f.head.some(h=>/^open$/i.test(h)))throw new Error('This file holds one stock. Select two or more files together.');
+      stocks=f.head.map((name,i)=>({name,i})).filter(x=>x.i!==f.d).map(x=>({name:x.name,p:column(f,x.i)}));
+    }
+    if(stocks.length<2)throw new Error('At least 2 stocks are needed.');
+    const days=[...stocks[0].p.keys()].filter(k=>stocks.every(s=>s.p.has(k))).sort((a,b)=>a-b);
+    if(days.length<4)throw new Error('The stocks need at least 4 dates in common.');
+    const ret=stocks.map(s=>days.slice(1).map((k,i)=>s.p.get(k)/s.p.get(days[i])-1));
+    const cell=(row,tag,text)=>{const c=document.createElement(tag);c.textContent=text;c.style.cssText='padding:.6rem .8rem;border:1px solid var(--line);text-align:center';row.appendChild(c);return c};
+    const top=table.insertRow();cell(top,'th','');stocks.forEach(s=>cell(top,'th',s.name));
+    stocks.forEach((s,i)=>{const row=table.insertRow();cell(row,'th',s.name);
+      stocks.forEach((_,j)=>{const v=corr(ret[i],ret[j]), c=cell(row,'td',Number.isFinite(v)?v.toFixed(2):'n/a');
+        if(Number.isFinite(v)){const end=v>0?[24,71,160]:[190,32,56], k=Math.min(1,Math.abs(v));
+          c.style.background=`rgb(${end.map(e=>Math.round(255+(e-255)*k))})`;c.style.color=k>.5?'#ffffff':'#0c1d3f';c.style.borderRadius='8px';c.style.fontWeight='600';c.style.minWidth='4.5rem'}});
+    });
+    info.textContent=`Used ${days.length-1} daily returns on shared dates.`;
+  }catch(err){info.textContent=err.message}
+});
+</script>
+<script>
+{
+const el=id=>document.getElementById(id);
+const color=n=>getComputedStyle(document.documentElement).getPropertyValue(n).trim();
+function canvas(w,h){
+  const c=document.createElement('canvas');c.width=w*2;c.height=h*2;
+  const x=c.getContext('2d');x.scale(2,2);x.fillStyle=color('--panel');x.fillRect(0,0,w,h);
+  x.textAlign='center';x.textBaseline='middle';x.font='14px sans-serif';
+  return [c,x];
+}
+function save(c,name){const a=document.createElement('a');a.href=c.toDataURL('image/png');a.download=name;document.body.appendChild(a);a.click();a.remove()}
+el('dlvar').addEventListener('click',()=>{
+  const [c,x]=canvas(640,400);
+  x.fillStyle=color('--ink');x.font='bold 22px sans-serif';x.fillText('Value at Risk: '+el('amt').textContent,320,30);
+  x.font='13px sans-serif';x.fillText(el('msg').textContent,320,60,610);
+  x.translate(0,80);x.scale(2,2);
+  x.fillStyle=color('--risk');x.fill(new Path2D(el('tail').getAttribute('d')));
+  x.strokeStyle=color('--navy');x.lineWidth=2.5;x.stroke(new Path2D(el('curve').getAttribute('d')));
+  x.strokeStyle=color('--line');x.lineWidth=1;x.stroke(new Path2D('M0 135H320'));
+  save(c,'var-graph.png');
+});
+el('dlheat').addEventListener('click',()=>{
+  const rows=[...el('heat').rows];
+  if(!rows.length){el('pinfo').textContent='Upload your portfolio first.';return}
+  const probe=document.createElement('canvas').getContext('2d');probe.font='14px sans-serif';
+  const w=Math.ceil(Math.max(70,...[...rows[0].cells].map(t=>probe.measureText(t.textContent).width+20))),h=40,n=rows.length;
+  const [c,x]=canvas(w*n+20,h*n+20);
+  rows.forEach((r,i)=>[...r.cells].forEach((cell,j)=>{
+    const px=10+j*w,py=10+i*h;
+    if(cell.style.background){x.fillStyle=cell.style.backgroundColor;x.fillRect(px+2,py+2,w-4,h-4)}
+    x.fillStyle=cell.style.color||color('--ink');x.fillText(cell.textContent,px+w/2,py+h/2);
+  }));
+  save(c,'correlation-heatmap.png');
+});
+}
+</script>
+<script>
+{
+const el=id=>document.getElementById(id);
+const money=n=>'₹'+n.toLocaleString('en-IN',{maximumFractionDigits:0});
+function stress(){
+  const [v,s,b]=['v','shock','beta'].map(i=>el(i).value===''?NaN:Number(el(i).value));
+  if(!(v>0)||!Number.isFinite(s)||!Number.isFinite(b)){el('sloss').textContent='–';el('smsg').textContent='Enter a portfolio value, market move and beta.';return}
+  const move=Math.max(-100,s*b), change=v*move/100;
+  el('sloss').textContent=(change<0?'Loss ':'Gain ')+money(Math.abs(change));
+  const risk=Number(el('amt').textContent.replace(/[^\d.]/g,''));
+  el('smsg').textContent=`Portfolio moves ${move.toFixed(1)}%, leaving ${money(v+change)}.`+(change<0&&risk>0?` That loss is ${(-change/risk).toFixed(1)} times your VaR.`:'');
+}
+el('scen').addEventListener('change',()=>{if(el('scen').value!=='')el('shock').value=el('scen').value;stress()});
+el('shock').addEventListener('input',()=>{el('scen').value=''});
+document.addEventListener('input',stress);
+new MutationObserver(stress).observe(el('amt'),{childList:true});
+stress();
+}
 </script>
 </body>
 </html>
