@@ -31,8 +31,36 @@ input[readonly]{opacity:.6;border-style:dashed;cursor:not-allowed}
 button{font:inherit;color:inherit;background:transparent;border:1px solid var(--line);border-radius:8px;padding:.4rem .75rem;margin-top:.5rem;cursor:pointer}
 svg{width:100%;height:auto;margin-top:1.25rem}
 </style>
+<style>
+html:root:root{--bg:#050b18;--panel:#0d1a33;--ink:#eef3ff;--mute:#93a6c9;--line:#23375f;--navy:#e8bd5a;--risk:#ff5c72;--up:#2fd69b;color-scheme:dark}
+body{background:linear-gradient(#ffffff08 1px,transparent 1px) 0 0/40px 40px,linear-gradient(90deg,#ffffff08 1px,transparent 1px) 0 0/40px 40px,radial-gradient(circle at 80% 0,#14336e,transparent 55%),var(--bg);min-height:100vh}
+#bg{position:fixed;inset:0;width:100%;height:100%;opacity:.16;pointer-events:none;z-index:-1}
+body{isolation:isolate}
+.tape{overflow:hidden;white-space:nowrap;border-bottom:1px solid var(--line);background:#081226;font:600 13px ui-monospace,monospace;padding:.5rem 0}
+.tape div{display:inline-block;animation:tape 30s linear infinite}
+.tape span{margin-right:2.5rem;color:var(--mute)}.tape b{color:var(--up)}
+@keyframes tape{to{transform:translateX(-50%)}}
+h1{background:linear-gradient(100deg,#fff 30%,#e8bd5a 50%,#fff 70%) 0 0/250% 100%;-webkit-background-clip:text;background-clip:text;color:transparent;animation:shine 6s linear infinite}
+@keyframes shine{to{background-position:-250% 0}}
+section{background:#0d1a33d9;box-shadow:0 18px 40px #0007;animation:rise .8s both;transition:transform .3s,border-color .3s,box-shadow .3s}
+section:nth-of-type(2){animation-delay:.15s}section:nth-of-type(3){animation-delay:.3s}section:nth-of-type(4){animation-delay:.45s}
+section:hover{border-color:#e8bd5a99;box-shadow:0 18px 50px #e8bd5a22;transform:translateY(-3px)}
+@keyframes rise{from{opacity:0;translate:0 30px}}
+output{font-variant-numeric:tabular-nums;text-shadow:0 0 24px #ff5c7266}
+output.pop{animation:pop .5s}
+@keyframes pop{40%{scale:1.04}}
+#curve{stroke-dasharray:900;animation:draw 2s ease both}
+@keyframes draw{from{stroke-dashoffset:900}}
+#tail{animation:glow 2s ease-in-out infinite alternate}
+@keyframes glow{to{opacity:.45}}
+button{transition:.25s}button:hover{background:var(--navy);color:#081226}
+#heat td{transition:transform .2s}#heat td:hover{transform:scale(1.08)}
+@media(prefers-reduced-motion:reduce){*{animation:none!important;transition:none!important}}
+</style>
 </head>
 <body>
+<canvas id="bg" aria-hidden="true"></canvas>
+<div class="tape" aria-hidden="true"><div id="tape"><span>VaR 95% <b>z = 1.645</b></span><span>VaR 99% <b>z = 2.326</b></span><span>TIME SCALING <b>√t</b></span><span>CORRELATION <b>−1 to +1</b></span><span>STRESS TEST <b>−10%</b></span><span>RISK DASHBOARD <b>▲</b></span></div></div>
 <main>
 <header>
 <h1>Value at Risk calculator</h1>
@@ -61,6 +89,17 @@ svg{width:100%;height:auto;margin-top:1.25rem}
 </svg>
 <p>The shaded tail holds the outcomes worse than your VaR.</p>
 <button id="dlvar" type="button">Download VaR graph</button>
+</section>
+<section style="grid-column:1/-1">
+<label for="df">Fat tails (Student’s t)</label>
+<div class="f"><select id="df" style="width:100%;font:inherit;color:var(--ink);background:var(--panel);border:1px solid var(--line);border-radius:8px;padding:.6rem"><option value="3">3 degrees of freedom (very fat)</option><option value="5" selected>5 degrees of freedom (fat)</option><option value="8">8 degrees of freedom (mild)</option></select></div>
+<p id="fat"></p>
+</section>
+<section style="grid-column:1/-1">
+<label>Component VaR</label>
+<p id="cmsg">Upload your portfolio in the heatmap section above.</p>
+<div id="weights" style="display:flex;flex-wrap:wrap;gap:.75rem;margin:.75rem 0"></div>
+<div id="comp"></div>
 </section>
 <section style="grid-column:1/-1">
 <label for="scen">Stress test</label>
@@ -161,7 +200,7 @@ function corr(a,b){
 }
 document.getElementById('port').addEventListener('change',async e=>{
   const files=[...e.target.files], table=document.getElementById('heat'), info=document.getElementById('pinfo');
-  table.textContent='';info.textContent='';
+  table.textContent='';info.textContent='';window.folio=null;document.dispatchEvent(new Event('folio'));
   if(!files.length)return;
   try{
     const data=await Promise.all(files.map(readFile));
@@ -185,6 +224,7 @@ document.getElementById('port').addEventListener('change',async e=>{
           c.style.background=`rgb(${end.map(e=>Math.round(255+(e-255)*k))})`;c.style.color=k>.5?'#ffffff':'#0c1d3f';c.style.borderRadius='8px';c.style.fontWeight='600';c.style.minWidth='4.5rem'}});
     });
     info.textContent=`Used ${days.length-1} daily returns on shared dates.`;
+    window.folio={names:stocks.map(s=>s.name),ret};document.dispatchEvent(new Event('folio'));
   }catch(err){info.textContent=err.message}
 });
 </script>
@@ -238,9 +278,97 @@ function stress(){
 }
 el('scen').addEventListener('change',()=>{if(el('scen').value!=='')el('shock').value=el('scen').value;stress()});
 el('shock').addEventListener('input',()=>{el('scen').value=''});
-document.addEventListener('input',stress);
 new MutationObserver(stress).observe(el('amt'),{childList:true});
 stress();
+}
+</script>
+<script>
+{
+const tape=document.getElementById('tape');tape.innerHTML+=tape.innerHTML;
+for(const o of document.querySelectorAll('output'))new MutationObserver(()=>{o.classList.remove('pop');void o.offsetWidth;o.classList.add('pop')}).observe(o,{childList:true});
+const c=document.getElementById('bg'),x=c.getContext('2d'),still=matchMedia('(prefers-reduced-motion:reduce)').matches;
+let price=0,bars=[],shift=0;
+function bar(){const open=price;price+=(Math.random()-.5)*60-price*.04;return [open,price,Math.random()*18,Math.random()*18]}
+function size(){c.width=innerWidth;c.height=innerHeight;while(bars.length<c.width/18+3)bars.push(bar())}
+function draw(){
+  x.clearRect(0,0,c.width,c.height);
+  bars.forEach(([o,n,hi,lo],i)=>{
+    const px=i*18-shift,base=c.height*.65,a=base-o,b=base-n;
+    x.fillStyle=x.strokeStyle=n>=o?'#2fd69b':'#ff5c72';
+    x.beginPath();x.moveTo(px+5,Math.min(a,b)-hi);x.lineTo(px+5,Math.max(a,b)+lo);x.stroke();
+    x.fillRect(px,Math.min(a,b),10,Math.abs(a-b)+1);
+  });
+  if(still)return;
+  shift+=1;if(shift>=18){shift=0;bars.shift();bars.push(bar())}
+  setTimeout(()=>requestAnimationFrame(draw),50);
+}
+addEventListener('resize',()=>{size();if(still)draw()});size();draw();
+}
+</script>
+<script>
+{
+const el=id=>document.getElementById(id);
+const Zn={'0.90':1.282,'0.95':1.645,'0.99':2.326};
+const T={3:{'0.90':1.638,'0.95':2.353,'0.99':4.541},5:{'0.90':1.476,'0.95':2.015,'0.99':3.365},8:{'0.90':1.397,'0.95':1.860,'0.99':2.896}};
+const money=n=>(n<0?'−':'')+'₹'+Math.abs(n).toLocaleString('en-IN',{maximumFractionDigits:0});
+const inputs=()=>({c:document.querySelector('[name=c]:checked').value,v:Number(el('v').value),t:Number(el('t').value)});
+function fat(){
+  const {c,v,t}=inputs(),s=Number(el('s').value)/100,m=Number(el('m').value)/100,df=+el('df').value;
+  if(!(v>0&&t>=1&&s>=0)){el('fat').textContent='Check the calculator inputs.';return}
+  const calc=z=>Math.max(0,v*(z*s*Math.sqrt(t)-m*t)), n=calc(Zn[c]), f=calc(T[df][c]*Math.sqrt((df-2)/df));
+  el('fat').textContent=`Normal VaR: ${money(n)}. Student’s t VaR: ${money(f)} (${money(f-n)} difference), with the same volatility.`;
+}
+function comp(){
+  const box=el('comp');box.textContent='';
+  const f=window.folio,{c,v,t}=inputs();
+  if(!f){el('cmsg').textContent='Upload your portfolio in the heatmap section above.';return}
+  const raw=[...el('weights').querySelectorAll('input')].map(i=>Number(i.value)),sum=raw.reduce((a,b)=>a+b,0);
+  if(raw.some(x=>!(x>=0))||!(sum>0)||!(v>0&&t>=1)){el('cmsg').textContent='Enter weights of 0 or more, and check the portfolio value and days.';return}
+  const w=raw.map(x=>x/sum);
+  if(!f.cov){const mean=f.ret.map(r=>r.reduce((a,b)=>a+b,0)/r.length);
+    f.cov=f.ret.map((a,i)=>f.ret.map((b,j)=>a.reduce((s,x,k)=>s+(x-mean[i])*(b[k]-mean[j]),0)/(a.length-1)));}
+  const cov=f.cov;
+  const cw=cov.map(row=>row.reduce((s,x,j)=>s+x*w[j],0)),sd=Math.sqrt(w.reduce((s,x,i)=>s+x*cw[i],0));
+  if(!(sd>0)){el('cmsg').textContent='These weights show no risk.';return}
+  const k=Zn[c]*Math.sqrt(t)*v, parts=w.map((x,i)=>k*x*cw[i]/sd), total=k*sd;
+  el('cmsg').textContent=`Portfolio VaR: ${money(total)}. Weights are scaled to 100%. Normal distribution, mean taken as 0.`;
+  parts.map((p,i)=>[p,i]).sort((a,b)=>b[0]-a[0]).forEach(([p,i])=>{
+    const row=document.createElement('div');row.style.marginBottom='.6rem';
+    row.textContent=`${f.names[i]}: ${money(p)} (${(p/total*100).toFixed(1)}% of risk)`;
+    const bar=document.createElement('div');
+    bar.style.cssText=`height:10px;border-radius:5px;transition:width .6s;width:${Math.min(100,Math.abs(p/total)*100)}%;background:var(${p>=0?'--risk':'--up'})`;
+    row.appendChild(bar);box.appendChild(row);
+  });
+}
+document.addEventListener('folio',()=>{
+  const box=el('weights');box.textContent='';
+  (window.folio?.names||[]).forEach(name=>{
+    const l=document.createElement('label');l.textContent=name+' weight (%)';
+    const i=document.createElement('input');i.type='number';i.min=0;i.step='any';i.value=+(100/window.folio.names.length).toFixed(2);
+    l.appendChild(i);box.appendChild(l);
+  });
+  comp();
+});
+new MutationObserver(()=>{fat();comp()}).observe(el('amt'),{childList:true});
+fat();
+}
+</script>
+<script>
+{
+const main=document.querySelector('main'),nav=document.createElement('nav');
+nav.style.cssText='grid-column:1/-1;display:flex;flex-wrap:wrap;gap:.5rem';
+const sections=[...main.querySelectorAll(':scope>section')];
+const group=s=>s.querySelector('#port,#comp')?1:s.querySelector('#df,#scen')?2:0;
+sections.forEach(s=>{if(s.querySelector('#port'))s.style.order=1;if(s.querySelector('#comp'))s.style.order=2});
+const buttons=['Calculator','Portfolio','Scenarios'].map((name,n)=>{
+  const b=document.createElement('button');b.type='button';b.textContent=name;b.style.flex='1';
+  b.addEventListener('click',()=>show(n));nav.appendChild(b);return b;
+});
+function show(n){
+  sections.forEach(s=>s.hidden=group(s)!==n);
+  buttons.forEach((b,i)=>{const on=i===n;b.setAttribute('aria-pressed',on);b.style.background=on?'var(--navy)':'';b.style.color=on?'#081226':''});
+}
+main.querySelector('header').after(nav);show(0);
 }
 </script>
 </body>
